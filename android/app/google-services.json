@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "760039903820",
+    "project_id": "newgym-b6b87",
+    "storage_bucket": "newgym-b6b87.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:760039903820:android:f210228c3336b22d6a5ae9",
+        "android_client_info": {
+          "package_name": "com.example.newproject"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD0EPilvc0EGAq_b9cd98OOFhBYFFNfXqQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
