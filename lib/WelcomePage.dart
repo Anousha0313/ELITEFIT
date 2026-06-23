@@ -6760,6 +6760,7 @@ class _WelcomePageState extends State<WelcomePage>
 }
 
 // ─── Trainer Login Bottom Sheet ───────────────────────────────────────────────
+// Replace the _TrainerLoginSheet class in your WelcomePage.dart with this
 class _TrainerLoginSheet extends StatefulWidget {
   @override
   _TrainerLoginSheetState createState() => _TrainerLoginSheetState();
@@ -6786,104 +6787,254 @@ class _TrainerLoginSheetState extends State<_TrainerLoginSheet> {
     super.dispose();
   }
 
+  void _submit() {
+    Navigator.pop(context, {
+      'email':    _emailController.text,
+      'password': _passwordController.text,
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: EdgeInsets.only(left: 24, right: 24, top: 24, bottom: MediaQuery.of(context).viewInsets.bottom + 24),
-      decoration: const BoxDecoration(color: surfaceCard, borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Center(child: Container(width: 40, height: 4, decoration: BoxDecoration(color: borderColor, borderRadius: BorderRadius.circular(2)))),
-          const SizedBox(height: 20),
-          Row(
-            children: [
-              Container(width: 38, height: 38, decoration: BoxDecoration(color: primaryPurple.withOpacity(0.10), borderRadius: BorderRadius.circular(11)), child: const Icon(Icons.fitness_center_rounded, color: primaryPurple, size: 18)),
-              const SizedBox(width: 12),
-              const Text('Trainer Access', style: TextStyle(color: textDark, fontSize: 17, fontWeight: FontWeight.w800)),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text('Sign in with your trainer credentials.', style: TextStyle(color: textMuted, fontSize: 13)),
-          const SizedBox(height: 20),
+    return WillPopScope(
+      // Intercept back button — just close the sheet, don't bubble up
+      onWillPop: () async {
+        Navigator.pop(context); // close sheet only
+        return false;           // don't propagate to ModeSelectionPage
+      },
+      child: Container(
+        padding: EdgeInsets.only(
+          left: 24,
+          right: 24,
+          top: 24,
+          bottom: MediaQuery.of(context).viewInsets.bottom + 24,
+        ),
+        decoration: const BoxDecoration(
+          color: surfaceCard,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
 
-          // Email field
-          Container(
-            decoration: BoxDecoration(color: bgPage, borderRadius: BorderRadius.circular(14), border: Border.all(color: borderColor, width: 1.5)),
-            child: TextField(
+            // Handle bar
+            Center(
+              child: Container(
+                width: 40, height: 4,
+                decoration: BoxDecoration(
+                  color: borderColor,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+
+            const SizedBox(height: 20),
+
+            // Title row
+            Row(
+              children: [
+                Container(
+                  width: 38, height: 38,
+                  decoration: BoxDecoration(
+                    color: primaryPurple.withOpacity(0.10),
+                    borderRadius: BorderRadius.circular(11),
+                  ),
+                  child: const Icon(
+                    Icons.fitness_center_rounded,
+                    color: primaryPurple,
+                    size: 18,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                const Text(
+                  'Trainer Access',
+                  style: TextStyle(
+                    color: textDark,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ],
+            ),
+
+            const SizedBox(height: 6),
+
+            const Text(
+              'Sign in with your trainer credentials.',
+              style: TextStyle(color: textMuted, fontSize: 13),
+            ),
+
+            const SizedBox(height: 20),
+
+            // ── Email field ──────────────────────────────────────────
+            TextField(
               controller: _emailController,
               autofocus: true,
               keyboardType: TextInputType.emailAddress,
               style: const TextStyle(color: textDark, fontSize: 14),
               decoration: InputDecoration(
                 hintText: 'trainer@elitefit.com',
-                hintStyle: TextStyle(color: textDim, fontSize: 14),
-                prefixIcon: const Icon(Icons.mail_outline_rounded, color: textMuted, size: 20),
-                border: InputBorder.none,
-                contentPadding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+                hintStyle: const TextStyle(color: textDim, fontSize: 14),
+                prefixIcon: const Icon(
+                  Icons.mail_outline_rounded,
+                  color: textMuted,
+                  size: 20,
+                ),
+                filled: true,
+                fillColor: bgPage,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: const BorderSide(color: borderColor, width: 1.5),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: const BorderSide(color: borderColor, width: 1.5),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: const BorderSide(color: primaryPurple, width: 1.5),
+                ),
+                contentPadding: const EdgeInsets.symmetric(
+                  vertical: 14,
+                  horizontal: 16,
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 10),
 
-          // Password field
-          Container(
-            decoration: BoxDecoration(color: bgPage, borderRadius: BorderRadius.circular(14), border: Border.all(color: borderColor, width: 1.5)),
-            child: TextField(
+            const SizedBox(height: 10),
+
+            // ── Password field ───────────────────────────────────────
+            TextField(
               controller: _passwordController,
               obscureText: _obscure,
               style: const TextStyle(color: textDark, fontSize: 14),
               decoration: InputDecoration(
                 hintText: '••••••••',
-                hintStyle: TextStyle(color: textDim, fontSize: 14),
-                prefixIcon: const Icon(Icons.lock_outline_rounded, color: textMuted, size: 20),
+                hintStyle: const TextStyle(color: textDim, fontSize: 14),
+                prefixIcon: const Icon(
+                  Icons.lock_outline_rounded,
+                  color: textMuted,
+                  size: 20,
+                ),
                 suffixIcon: IconButton(
-                  icon: Icon(_obscure ? Icons.visibility_outlined : Icons.visibility_off_outlined, color: textDim, size: 20),
+                  icon: Icon(
+                    _obscure
+                        ? Icons.visibility_outlined
+                        : Icons.visibility_off_outlined,
+                    color: textDim,
+                    size: 20,
+                  ),
                   onPressed: () => setState(() => _obscure = !_obscure),
                 ),
-                border: InputBorder.none,
-                contentPadding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+                filled: true,
+                fillColor: bgPage,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: const BorderSide(color: borderColor, width: 1.5),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: const BorderSide(color: borderColor, width: 1.5),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: const BorderSide(color: primaryPurple, width: 1.5),
+                ),
+                contentPadding: const EdgeInsets.symmetric(
+                  vertical: 14,
+                  horizontal: 16,
+                ),
               ),
-              onSubmitted: (_) => Navigator.pop(context, {'email': _emailController.text, 'password': _passwordController.text}),
+              onSubmitted: (_) => _submit(),
             ),
-          ),
-          const SizedBox(height: 14),
 
-          GestureDetector(
-            onTap: () => Navigator.pop(context, {'email': _emailController.text, 'password': _passwordController.text}),
-            child: Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(vertical: 16),
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(colors: [primaryPurple, deepViolet], begin: Alignment.topLeft, end: Alignment.bottomRight),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: const Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.login_rounded, color: Colors.white, size: 18),
-                  SizedBox(width: 8),
-                  Text('LOGIN AS TRAINER', style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w800, letterSpacing: 1.5)),
-                ],
+            const SizedBox(height: 14),
+
+            // ── Login button ─────────────────────────────────────────
+            GestureDetector(
+              onTap: _submit,
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [primaryPurple, deepViolet],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  borderRadius: BorderRadius.circular(16),
+                  boxShadow: [
+                    BoxShadow(
+                      color: primaryPurple.withOpacity(0.35),
+                      blurRadius: 16,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+                ),
+                child: const Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.login_rounded, color: Colors.white, size: 18),
+                    SizedBox(width: 8),
+                    Text(
+                      'LOGIN AS TRAINER',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 1.5,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
-        ],
+
+            const SizedBox(height: 8),
+
+            // ── Cancel ───────────────────────────────────────────────
+            Center(
+              child: GestureDetector(
+                onTap: () => Navigator.pop(context),
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 8),
+                  child: Text(
+                    'Cancel',
+                    style: TextStyle(
+                      color: textMuted,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 }
-
 // ─── Grid Painter ─────────────────────────────────────────────────────────────
 class _GridPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
-    final paint = Paint()..color = const Color(0xFF7C3AED)..strokeWidth = 0.5..style = PaintingStyle.stroke;
+    final paint = Paint()
+      ..color = const Color(0xFF7C3AED)
+      ..strokeWidth = 0.5
+      ..style = PaintingStyle.stroke;
+
     const double spacing = 44;
-    for (double x = 0; x < size.width; x += spacing) canvas.drawLine(Offset(x, 0), Offset(x, size.height), paint);
-    for (double y = 0; y < size.height; y += spacing) canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
+
+    for (double x = 0; x < size.width; x += spacing) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), paint);
+    }
+    for (double y = 0; y < size.height; y += spacing) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
+    }
   }
+
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

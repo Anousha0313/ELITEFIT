@@ -440,6 +440,7 @@
 //   }
 // }
 //
+//
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -450,7 +451,8 @@ import 'MealPlanningPage.dart';
 import 'TrainerPage.dart';
 import 'UserProgressPage.dart';
 import 'PersonalDetailsPage.dart';
-import 'SignupPage.dart';
+import 'AIChatPage.dart';
+import 'Plangate.dart';
 
 class ModeSelectionPage extends StatefulWidget {
   const ModeSelectionPage({super.key});
@@ -459,14 +461,18 @@ class ModeSelectionPage extends StatefulWidget {
   State<ModeSelectionPage> createState() => _ModeSelectionPageState();
 }
 
-enum _Section { home, workout, meals, progress, profile }
+// Bottom nav tabs
+enum _Tab { home, workout, meals, progress, chat }
 
-class _ModeSelectionPageState extends State<ModeSelectionPage> {
-  _Section _currentSection = _Section.home;
+class _ModeSelectionPageState extends State<ModeSelectionPage>
+    with SingleTickerProviderStateMixin {
 
-  String   _activeMode     = '';
-  IconData _activeModeIcon = Icons.tune_rounded;
+  _Tab _currentTab = _Tab.home;
 
+  // Workout sub-selection: null = show picker, 'ai' = AI Workout, 'trainer' = Trainer
+  String? _workoutMode;
+
+  // ── User data ─────────────────────────────────────────────────────
   String _username    = '';
   String _userEmail   = '';
   String _initials    = '?';
@@ -476,18 +482,18 @@ class _ModeSelectionPageState extends State<ModeSelectionPage> {
   Map<String, dynamic> _todayProgress = {};
   bool _loadingProfile = false;
 
+  // ── Palette ───────────────────────────────────────────────────────
   static const Color bgLight       = Color(0xFFF5F3FF);
   static const Color bgMid         = Color(0xFFEDE9FE);
   static const Color surfaceBorder = Color(0xFFDDD6FE);
   static const Color primaryPurple = Color(0xFF7C3AED);
   static const Color brightPurple  = Color(0xFF9F6FF5);
+  static const Color deepViolet    = Color(0xFF5B21B6);
   static const Color textDark      = Color(0xFF1E1B2E);
   static const Color mutedLavender = Color(0xFF6D5FA6);
-  static const Color progressGreen = Color(0xFF00C853);
   static const Color tealColor     = Color(0xFF00BCD4);
   static const Color tealDark      = Color(0xFF0097A7);
-  static const Color orangeColor   = Color(0xFFFF7043);
-  static const Color orangeDark    = Color(0xFFE64A19);
+  static const Color scoreGreen    = Color(0xFF059669);
 
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
 
@@ -497,12 +503,11 @@ class _ModeSelectionPageState extends State<ModeSelectionPage> {
     _loadUserData();
   }
 
+  // ── Data loading ──────────────────────────────────────────────────
+
   Future<void> _loadUserData() async {
     final fbUser = FirebaseAuth.instance.currentUser;
-    if (fbUser == null) {
-      setState(() => _loadingUser = false);
-      return;
-    }
+    if (fbUser == null) { setState(() => _loadingUser = false); return; }
 
     String name  = fbUser.displayName ?? '';
     String email = fbUser.email ?? '';
@@ -520,14 +525,12 @@ class _ModeSelectionPageState extends State<ModeSelectionPage> {
         ? '${parts.first[0]}${parts.last[0]}'.toUpperCase()
         : name.isNotEmpty ? name[0].toUpperCase() : '?';
 
-    if (mounted) {
-      setState(() {
-        _username    = name.isNotEmpty ? name : email;
-        _userEmail   = email;
-        _initials    = initials;
-        _loadingUser = false;
-      });
-    }
+    if (mounted) setState(() {
+      _username    = name.isNotEmpty ? name : email;
+      _userEmail   = email;
+      _initials    = initials;
+      _loadingUser = false;
+    });
   }
 
   Future<void> _loadProfileData() async {
@@ -535,18 +538,16 @@ class _ModeSelectionPageState extends State<ModeSelectionPage> {
     if (uid == null) return;
     setState(() => _loadingProfile = true);
     try {
-      final userDoc  = await FirebaseFirestore.instance
+      final userDoc = await FirebaseFirestore.instance
           .collection('users').doc(uid).get();
-      final progDoc  = await FirebaseFirestore.instance
+      final progDoc = await FirebaseFirestore.instance
           .collection('users').doc(uid)
           .collection('progress').doc(_todayKey()).get();
-      if (mounted) {
-        setState(() {
-          _userDetails    = userDoc.data() ?? {};
-          _todayProgress  = progDoc.data() ?? {};
-          _loadingProfile = false;
-        });
-      }
+      if (mounted) setState(() {
+        _userDetails   = userDoc.data() ?? {};
+        _todayProgress = progDoc.data() ?? {};
+        _loadingProfile = false;
+      });
     } catch (_) {
       if (mounted) setState(() => _loadingProfile = false);
     }
@@ -557,70 +558,61 @@ class _ModeSelectionPageState extends State<ModeSelectionPage> {
     return '${n.year}-${n.month.toString().padLeft(2,'0')}-${n.day.toString().padLeft(2,'0')}';
   }
 
-  Future<void> _signOut() async {
-    Navigator.pop(context);
-    await FirebaseAuth.instance.signOut();
-    if (mounted) {
-      Navigator.pushAndRemoveUntil(
-        context,
-        MaterialPageRoute(builder: (_) => SignOutPage()),
-            (_) => false,
-      );
-    }
-  }
+  // ── Navigation ────────────────────────────────────────────────────
 
-  void _navigateTo(_Section section) {
-    Navigator.pop(context);
-    if (section == _Section.profile) _loadProfileData();
-    setState(() => _currentSection = section);
-  }
-
-  // ── Handle back button ────────────────────────────────────────────
   Future<bool> _onWillPop() async {
-    // If not on home, go back to home section
-    if (_currentSection != _Section.home) {
-      setState(() => _currentSection = _Section.home);
+    // If in workout sub-mode, go back to workout picker
+    if (_currentTab == _Tab.workout && _workoutMode != null) {
+      setState(() => _workoutMode = null);
       return false;
     }
-
-    // On home section — show exit dialog
+    // If not on home, go to home
+    if (_currentTab != _Tab.home) {
+      setState(() => _currentTab = _Tab.home);
+      return false;
+    }
     final shouldLeave = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: const Text('Leave App?',
             style: TextStyle(fontWeight: FontWeight.w700)),
-        content: const Text(
-            'Do you want to go back to the welcome screen?'),
+        content: const Text('Do you want to go back to the welcome screen?'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Stay',
-                style: TextStyle(color: Colors.grey)),
+            child: const Text('Stay', style: TextStyle(color: Colors.grey)),
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
             child: const Text('Go Back',
-                style: TextStyle(
-                    color: Colors.red, fontWeight: FontWeight.w700)),
+                style: TextStyle(color: Colors.red, fontWeight: FontWeight.w700)),
           ),
         ],
       ),
     );
-
     if (shouldLeave == true) {
       await FirebaseAuth.instance.signOut();
-      if (mounted) {
-        Navigator.pushAndRemoveUntil(
-          context,
-          MaterialPageRoute(builder: (_) => WelcomePage()),
-              (_) => false,
-        );
-      }
+      if (mounted) Navigator.pushAndRemoveUntil(
+        context,
+        MaterialPageRoute(builder: (_) => WelcomePage()),
+            (_) => false,
+      );
     }
     return false;
   }
+
+  Future<void> _signOut() async {
+    Navigator.pop(context);
+    await FirebaseAuth.instance.signOut();
+    if (mounted) Navigator.pushAndRemoveUntil(
+      context,
+      MaterialPageRoute(builder: (_) => SignOutPage()),
+          (_) => false,
+    );
+  }
+
+  // ── Build ─────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
@@ -629,6 +621,7 @@ class _ModeSelectionPageState extends State<ModeSelectionPage> {
       child: Scaffold(
         key: _scaffoldKey,
         drawer: _buildDrawer(),
+        backgroundColor: bgLight,
         body: Container(
           decoration: const BoxDecoration(
             gradient: LinearGradient(
@@ -638,6 +631,7 @@ class _ModeSelectionPageState extends State<ModeSelectionPage> {
             ),
           ),
           child: SafeArea(
+            bottom: false,
             child: Column(
               children: [
                 _buildTopBar(),
@@ -646,250 +640,118 @@ class _ModeSelectionPageState extends State<ModeSelectionPage> {
             ),
           ),
         ),
+        bottomNavigationBar: _buildBottomNav(),
       ),
     );
   }
 
-  static const Map<_Section, String> _titles = {
-    _Section.home:     'Choose Your Mode',
-    _Section.workout:  'AI Workout',
-    _Section.meals:    'Meal Planning',
-    _Section.progress: 'My Progress',
-    _Section.profile:  'Profile',
-  };
+  // ── Top bar ───────────────────────────────────────────────────────
 
   Widget _buildTopBar() {
+    final titles = {
+      _Tab.home:     _greeting(),
+      _Tab.workout:  _workoutMode == 'ai'
+          ? 'AI Workout'
+          : _workoutMode == 'trainer'
+          ? 'Trainer Mode'
+          : 'Workout',
+      _Tab.meals:    'Meal Planning',
+      _Tab.progress: 'My Progress',
+      _Tab.chat:     'AI Coach Chat',
+    };
+
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
       child: Row(
         children: [
           GestureDetector(
             onTap: () => _scaffoldKey.currentState?.openDrawer(),
             child: _iconBox(Icons.menu_rounded),
           ),
+          const SizedBox(width: 12),
           Expanded(
-            child: Center(
-              child: Text(
-                _titles[_currentSection]!,
-                style: const TextStyle(
-                  fontSize: 19,
-                  fontWeight: FontWeight.bold,
-                  color: textDark,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  titles[_currentTab]!,
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                    color: textDark,
+                  ),
+                ),
+                if (_currentTab == _Tab.home)
+                  Text(
+                    'Welcome back, ${_username.split(' ').first} 👋',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: mutedLavender,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          // Back button when in workout sub-mode
+          if (_currentTab == _Tab.workout && _workoutMode != null)
+            GestureDetector(
+              onTap: () => setState(() => _workoutMode = null),
+              child: _iconBox(Icons.arrow_back_rounded),
+            )
+          else
+            Stack(children: [
+              _iconBox(Icons.notifications_none_rounded),
+              Positioned(
+                top: 8, right: 8,
+                child: Container(
+                  width: 7, height: 7,
+                  decoration: const BoxDecoration(
+                      color: primaryPurple, shape: BoxShape.circle),
                 ),
               ),
-            ),
-          ),
-          _currentSection == _Section.home
-              ? Stack(children: [
-            _iconBox(Icons.notifications_none_rounded),
-            Positioned(
-              top: 8, right: 8,
-              child: Container(
-                width: 7, height: 7,
-                decoration: const BoxDecoration(
-                    color: primaryPurple, shape: BoxShape.circle),
-              ),
-            ),
-          ])
-              : GestureDetector(
-            onTap: () =>
-                setState(() => _currentSection = _Section.home),
-            child: _iconBox(Icons.home_rounded),
-          ),
+            ]),
         ],
       ),
     );
   }
 
+  String _greeting() {
+    final hour = DateTime.now().hour;
+    if (hour < 12) return 'Good Morning ☀️';
+    if (hour < 17) return 'Good Afternoon 🌤️';
+    return 'Good Evening 🌙';
+  }
+
+  // ── Body ──────────────────────────────────────────────────────────
+
   Widget _buildBody() {
-    switch (_currentSection) {
-      case _Section.home:
-        return _buildHomeCards();
-      case _Section.workout:
-        return _activeMode == 'AI Workout Mode'
-            ? const AIWorkoutPage()
-            : _noModePrompt('workout');
-      case _Section.meals:
-        return _activeMode == 'Meal Planning'
-            ? const MealPlanningPage()
-            : _noModePrompt('meal planning');
-      case _Section.progress:
-        return _activeMode == 'My Progress'
-            ? const UserProgressPage()
-            : _noModePrompt('progress tracking');
-      case _Section.profile:
-        return _buildProfileSection();
+    switch (_currentTab) {
+      case _Tab.home:     return _buildHome();
+      case _Tab.workout:  return _buildWorkoutSection();
+      case _Tab.meals:    return const MealPlanningPage();
+      case _Tab.progress: return const UserProgressPage();
+      case _Tab.chat:     return const AIChatPage();
     }
   }
 
-  Widget _buildHomeCards() {
+  // ── Home ──────────────────────────────────────────────────────────
+
+  Widget _buildHome() {
     return SingleChildScrollView(
       physics: const BouncingScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(22, 28, 22, 32),
+      padding: const EdgeInsets.fromLTRB(20, 24, 20, 100),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (_activeMode.isNotEmpty)
-            Container(
-              margin: const EdgeInsets.only(bottom: 20),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              decoration: BoxDecoration(
-                color: primaryPurple.withOpacity(0.08),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: surfaceBorder),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(_activeModeIcon, color: primaryPurple, size: 14),
-                  const SizedBox(width: 6),
-                  Text('Active: $_activeMode',
-                      style: const TextStyle(
-                        color: primaryPurple,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                      )),
-                ],
-              ),
-            ),
 
-          _ModeCard(
-            title: 'AI Workout Mode',
-            subtitle: 'Smart workouts for your goals',
-            icon: Icons.fitness_center_rounded,
-            iconGradient: const [primaryPurple, brightPurple],
-            glowColor: primaryPurple,
-            borderColor: surfaceBorder,
-            arrowColor: primaryPurple,
-            onTap: () => setState(() {
-              _activeMode     = 'AI Workout Mode';
-              _activeModeIcon = Icons.fitness_center_rounded;
-              _currentSection = _Section.workout;
-            }),
-          ),
-          const SizedBox(height: 16),
-          _ModeCard(
-            title: 'Trainer Mode',
-            subtitle: 'Work with your personal trainer',
-            icon: Icons.person_rounded,
-            iconGradient: const [tealColor, tealDark],
-            glowColor: tealColor,
-            borderColor: surfaceBorder,
-            arrowColor: primaryPurple,
-            onTap: () {
-              setState(() {
-                _activeMode     = 'Trainer Mode';
-                _activeModeIcon = Icons.person_rounded;
-              });
-              Navigator.push(context,
-                  MaterialPageRoute(builder: (_) => const TrainerPage()));
-            },
-          ),
-          const SizedBox(height: 16),
-          _ModeCard(
-            title: 'Meal Planning',
-            subtitle: 'Personalized diet & nutrition',
-            icon: Icons.restaurant_menu_rounded,
-            iconGradient: const [orangeColor, orangeDark],
-            glowColor: orangeColor,
-            borderColor: surfaceBorder,
-            arrowColor: primaryPurple,
-            onTap: () => setState(() {
-              _activeMode     = 'Meal Planning';
-              _activeModeIcon = Icons.restaurant_menu_rounded;
-              _currentSection = _Section.meals;
-            }),
-          ),
-          const SizedBox(height: 16),
-          _ModeCard(
-            title: 'My Progress',
-            subtitle: 'Streaks, stats & goals at a glance',
-            icon: Icons.bar_chart_rounded,
-            iconGradient: const [progressGreen, Color(0xFF00897B)],
-            glowColor: progressGreen,
-            borderColor: const Color(0x4000C853),
-            arrowColor: progressGreen,
-            onTap: () => setState(() {
-              _activeMode     = 'My Progress';
-              _activeModeIcon = Icons.bar_chart_rounded;
-              _currentSection = _Section.progress;
-            }),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _noModePrompt(String feature) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 80, height: 80,
-              decoration: BoxDecoration(
-                color: primaryPurple.withOpacity(0.08),
-                shape: BoxShape.circle,
-                border: Border.all(color: surfaceBorder, width: 2),
-              ),
-              child: const Icon(Icons.lock_outline_rounded,
-                  color: primaryPurple, size: 36),
-            ),
-            const SizedBox(height: 20),
-            const Text('No Mode Selected',
-                style: TextStyle(
-                    color: textDark, fontSize: 20, fontWeight: FontWeight.w800)),
-            const SizedBox(height: 8),
-            Text(
-              'Please go back to Home and\nselect $feature mode first.',
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                  color: mutedLavender, fontSize: 14, height: 1.5),
-            ),
-            const SizedBox(height: 28),
-            GestureDetector(
-              onTap: () => setState(() => _currentSection = _Section.home),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 14),
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                      colors: [primaryPurple, brightPurple]),
-                  borderRadius: BorderRadius.circular(16),
-                  boxShadow: [
-                    BoxShadow(
-                      color: primaryPurple.withOpacity(0.35),
-                      blurRadius: 16,
-                      offset: const Offset(0, 6),
-                    ),
-                  ],
-                ),
-                child: const Text('Go to Home',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 15,
-                    )),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildProfileSection() {
-    return SingleChildScrollView(
-      physics: const BouncingScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(20, 24, 20, 32),
-      child: Column(
-        children: [
+          // ── Hero banner ──────────────────────────────────────────
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.all(24),
+            padding: const EdgeInsets.all(22),
             decoration: BoxDecoration(
               gradient: const LinearGradient(
-                colors: [primaryPurple, brightPurple],
+                colors: [primaryPurple, deepViolet],
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
               ),
@@ -897,248 +759,407 @@ class _ModeSelectionPageState extends State<ModeSelectionPage> {
               boxShadow: [
                 BoxShadow(
                   color: primaryPurple.withOpacity(0.35),
-                  blurRadius: 20,
-                  offset: const Offset(0, 8),
+                  blurRadius: 24,
+                  offset: const Offset(0, 10),
+                ),
+              ],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 48, height: 48,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withOpacity(0.2),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Center(
+                        child: _loadingUser
+                            ? const CircularProgressIndicator(
+                            color: Colors.white, strokeWidth: 2)
+                            : Text(_initials,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 18,
+                              fontWeight: FontWeight.w800,
+                            )),
+                      ),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(_username,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                              )),
+                          Text(_userEmail,
+                              style: TextStyle(
+                                color: Colors.white.withOpacity(0.7),
+                                fontSize: 12,
+                              )),
+                        ],
+                      ),
+                    ),
+                    GestureDetector(
+                      onTap: () => Navigator.push(context,
+                          MaterialPageRoute(
+                              builder: (_) => PersonalDetailsPage())),
+                      child: Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withOpacity(0.15),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: const Icon(Icons.edit_rounded,
+                            color: Colors.white, size: 16),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                const Text(
+                  'Ready to train today?',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Pick a section below and let\'s get moving.',
+                  style: TextStyle(
+                    color: Colors.white.withOpacity(0.75),
+                    fontSize: 13,
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 28),
+
+          // ── Quick access label ───────────────────────────────────
+          const Text('Quick Access',
+              style: TextStyle(
+                color: textDark,
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+              )),
+
+          const SizedBox(height: 14),
+
+          // ── 2x2 quick access grid ────────────────────────────────
+          GridView.count(
+            crossAxisCount: 2,
+            crossAxisSpacing: 12,
+            mainAxisSpacing: 12,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            childAspectRatio: 1.3,
+            children: [
+              _QuickCard(
+                icon: Icons.fitness_center_rounded,
+                label: 'Workout',
+                sublabel: 'AI + Trainer',
+                gradient: const [primaryPurple, brightPurple],
+                onTap: () => setState(() => _currentTab = _Tab.workout),
+              ),
+              _QuickCard(
+                icon: Icons.restaurant_menu_rounded,
+                label: 'Meal Plan',
+                sublabel: 'Nutrition guide',
+                gradient: const [Color(0xFFFF7043), Color(0xFFE64A19)],
+                onTap: () => setState(() => _currentTab = _Tab.meals),
+              ),
+              _QuickCard(
+                icon: Icons.bar_chart_rounded,
+                label: 'Progress',
+                sublabel: 'Stats & streaks',
+                gradient: const [scoreGreen, Color(0xFF00897B)],
+                onTap: () => setState(() => _currentTab = _Tab.progress),
+              ),
+              _QuickCard(
+                icon: Icons.smart_toy_rounded,
+                label: 'AI Chat',
+                sublabel: 'Ask your coach',
+                gradient: const [tealColor, tealDark],
+                onTap: () => setState(() => _currentTab = _Tab.chat),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 28),
+
+          // ── Tip of the day ───────────────────────────────────────
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: surfaceBorder, width: 1.2),
+              boxShadow: [
+                BoxShadow(
+                  color: primaryPurple.withOpacity(0.06),
+                  blurRadius: 12,
+                  offset: const Offset(0, 4),
                 ),
               ],
             ),
             child: Row(
               children: [
                 Container(
-                  width: 64, height: 64,
+                  padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: Colors.white.withOpacity(0.2),
-                    border: Border.all(
-                        color: Colors.white.withOpacity(0.5), width: 2),
+                    color: primaryPurple.withOpacity(0.08),
+                    borderRadius: BorderRadius.circular(14),
                   ),
-                  child: Center(
-                    child: Text(_initials,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 22,
-                          fontWeight: FontWeight.w800,
-                        )),
-                  ),
+                  child: const Icon(Icons.lightbulb_rounded,
+                      color: primaryPurple, size: 22),
                 ),
-                const SizedBox(width: 16),
-                Expanded(
+                const SizedBox(width: 14),
+                const Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(_username,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 18,
-                            fontWeight: FontWeight.w700,
-                          )),
-                      const SizedBox(height: 2),
-                      Text(_userEmail,
+                      Text('Tip of the Day',
                           style: TextStyle(
-                            color: Colors.white.withOpacity(0.75),
-                            fontSize: 13,
+                            color: mutedLavender,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.5,
                           )),
+                      SizedBox(height: 4),
+                      Text(
+                        'Consistency beats intensity. Show up every day, even for 10 minutes.',
+                        style: TextStyle(
+                          color: textDark,
+                          fontSize: 13,
+                          height: 1.5,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
                     ],
                   ),
                 ),
-                GestureDetector(
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                        builder: (_) => PersonalDetailsPage()),
-                  ).then((_) => _loadProfileData()),
-                  child: Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.2),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: const Icon(Icons.edit_rounded,
-                        color: Colors.white, size: 18),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ── Workout section ───────────────────────────────────────────────
+
+  Widget _buildWorkoutSection() {
+    // Show actual workout pages if selected
+    if (_workoutMode == 'ai')      return const AIWorkoutPage();
+    if (_workoutMode == 'trainer') return const TrainerPage();
+
+    // Show workout mode picker
+    return SingleChildScrollView(
+      physics: const BouncingScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(20, 24, 20, 100),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+
+          // Header
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                colors: [primaryPurple, brightPurple],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+              borderRadius: BorderRadius.circular(20),
+              boxShadow: [
+                BoxShadow(
+                  color: primaryPurple.withOpacity(0.3),
+                  blurRadius: 20,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+            ),
+            child: const Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Choose Workout Mode',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 20,
+                      fontWeight: FontWeight.w800,
+                    )),
+                SizedBox(height: 6),
+                Text(
+                  'Train with AI analysis or connect with a real trainer.',
+                  style: TextStyle(
+                    color: Colors.white70,
+                    fontSize: 13,
+                    height: 1.5,
                   ),
                 ),
               ],
             ),
           ),
 
+          const SizedBox(height: 24),
+
+          // ── AI Workout card ──────────────────────────────────────
+          _WorkoutModeCard(
+            icon: Icons.bolt_rounded,
+            title: 'AI Workout',
+            subtitle: 'Real-time pose detection & form correction powered by MediaPipe',
+            gradient: const [primaryPurple, brightPurple],
+            glowColor: primaryPurple,
+            features: const [
+              '🤖 AI form analysis',
+              '📊 Rep counting',
+              '🔊 Voice corrections',
+              '6 exercises supported',
+            ],
+            badge: 'Premium',
+            badgeColor: primaryPurple,
+            onTap: () {
+              PlanGateSheet.show(
+                context,
+                mode: AppMode.aiWorkout,
+                onUnlocked: () => setState(() => _workoutMode = 'ai'),
+              );
+            },
+          ),
+
+          const SizedBox(height: 16),
+
+          // ── Trainer Mode card ────────────────────────────────────
+          _WorkoutModeCard(
+            icon: Icons.person_rounded,
+            title: 'Trainer Mode',
+            subtitle: 'Work 1-on-1 with a certified personal trainer',
+            gradient: const [tealColor, tealDark],
+            glowColor: tealColor,
+            features: const [
+              '👤 Personal trainer',
+              '💬 Direct messaging',
+              '📅 Custom plans',
+              '🎯 Goal tracking',
+            ],
+            badge: 'Premium',
+            badgeColor: tealDark,
+            onTap: () {
+              PlanGateSheet.show(
+                context,
+                mode: AppMode.trainerAccess,
+                onUnlocked: () => setState(() => _workoutMode = 'trainer'),
+              );
+            },
+          ),
+
           const SizedBox(height: 20),
 
-          if (_loadingProfile)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 24),
-              child: CircularProgressIndicator(color: primaryPurple),
-            )
-          else ...[
-            _SectionCard(
-              title: 'Personal Details',
-              icon: Icons.person_outline_rounded,
-              child: _userDetails.isEmpty
-                  ? _profilePromptBanner()
-                  : Column(
-                children: [
-                  _detailRow('Age',    '${_userDetails['age'] ?? '—'} yrs'),
-                  _detailRow('Height', '${_userDetails['height'] ?? '—'} cm'),
-                  _detailRow('Weight', '${_userDetails['weight'] ?? '—'} kg'),
-                  _detailRow('Gender', '${_userDetails['gender'] ?? '—'}'),
-                  _detailRow('Goal',   '${_userDetails['goal'] ?? '—'}',
-                      isLast: true),
-                ],
-              ),
+          // Info note
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: primaryPurple.withOpacity(0.06),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: surfaceBorder),
             ),
-
-            const SizedBox(height: 16),
-
-            _SectionCard(
-              title: "Today's Progress",
-              icon: Icons.bar_chart_rounded,
-              child: _todayProgress.isEmpty
-                  ? const Padding(
-                padding: EdgeInsets.symmetric(vertical: 4),
-                child: Text(
-                  'No activity logged today.\nStart a workout or log a meal!',
-                  style: TextStyle(
-                      color: mutedLavender, fontSize: 13, height: 1.5),
-                ),
-              )
-                  : Column(
-                children: [
-                  _progressBar(
-                    'Meals',
-                    '${_todayProgress['mealsCompleted'] ?? 0}'
-                        ' / ${_todayProgress['mealsTotal'] ?? 0}',
-                    (_todayProgress['mealScore'] ?? 0) / 100.0,
-                    const Color(0xFF34D399),
+            child: const Row(
+              children: [
+                Icon(Icons.info_outline_rounded,
+                    color: primaryPurple, size: 18),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Both modes require a subscription plan. Meal planning and progress tracking are always free.',
+                    style: TextStyle(
+                      color: mutedLavender,
+                      fontSize: 12,
+                      height: 1.5,
+                    ),
                   ),
-                  const SizedBox(height: 12),
-                  _progressBar(
-                    'Workout Score',
-                    '${_todayProgress['workoutScore'] ?? 0}%',
-                    (_todayProgress['workoutScore'] ?? 0) / 100.0,
-                    primaryPurple,
-                  ),
-                ],
-              ),
-            ),
-
-            const SizedBox(height: 24),
-
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                      builder: (_) => PersonalDetailsPage()),
-                ).then((_) => _loadProfileData()),
-                icon: const Icon(Icons.edit_rounded, size: 16),
-                label: const Text('Update Personal Details'),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: primaryPurple,
-                  side: const BorderSide(color: primaryPurple, width: 1.5),
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14)),
                 ),
-              ),
+              ],
             ),
-          ],
+          ),
         ],
       ),
     );
   }
 
-  Widget _profilePromptBanner() {
-    return GestureDetector(
-      onTap: () => Navigator.push(
-        context,
-        MaterialPageRoute(builder: (_) => PersonalDetailsPage()),
-      ).then((_) => _loadProfileData()),
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: primaryPurple.withOpacity(0.06),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: surfaceBorder),
-        ),
-        child: const Row(
-          children: [
-            Icon(Icons.info_outline_rounded, color: primaryPurple, size: 20),
-            SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                'Complete your profile to personalise your plan.',
-                style: TextStyle(
-                    color: mutedLavender, fontSize: 13, height: 1.4),
+  // ── Bottom nav ────────────────────────────────────────────────────
+
+  Widget _buildBottomNav() {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: Border(top: BorderSide(color: surfaceBorder, width: 1.2)),
+        boxShadow: [
+          BoxShadow(
+            color: primaryPurple.withOpacity(0.08),
+            blurRadius: 20,
+            offset: const Offset(0, -4),
+          ),
+        ],
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+          child: Row(
+            children: [
+              _NavItem(
+                icon: Icons.home_rounded,
+                label: 'Home',
+                isActive: _currentTab == _Tab.home,
+                onTap: () => setState(() => _currentTab = _Tab.home),
               ),
-            ),
-            Icon(Icons.arrow_forward_ios_rounded,
-                color: primaryPurple, size: 13),
-          ],
+              _NavItem(
+                icon: Icons.fitness_center_rounded,
+                label: 'Workout',
+                isActive: _currentTab == _Tab.workout,
+                onTap: () => setState(() {
+                  _currentTab  = _Tab.workout;
+                  _workoutMode = null;
+                }),
+              ),
+              _NavItem(
+                icon: Icons.restaurant_menu_rounded,
+                label: 'Meals',
+                isActive: _currentTab == _Tab.meals,
+                onTap: () => setState(() => _currentTab = _Tab.meals),
+              ),
+              _NavItem(
+                icon: Icons.bar_chart_rounded,
+                label: 'Progress',
+                isActive: _currentTab == _Tab.progress,
+                onTap: () => setState(() => _currentTab = _Tab.progress),
+              ),
+              _NavItem(
+                icon: Icons.smart_toy_rounded,
+                label: 'AI Chat',
+                isActive: _currentTab == _Tab.chat,
+                onTap: () => setState(() => _currentTab = _Tab.chat),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _detailRow(String label, String value, {bool isLast = false}) {
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(label,
-                  style: const TextStyle(
-                      color: mutedLavender, fontSize: 13)),
-              Text(value,
-                  style: const TextStyle(
-                    color: textDark,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                  )),
-            ],
-          ),
-        ),
-        if (!isLast) Divider(color: surfaceBorder, height: 1),
-      ],
-    );
-  }
-
-  Widget _progressBar(
-      String label, String value, double progress, Color color) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(label,
-                style: const TextStyle(
-                  color: textDark,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                )),
-            Text(value,
-                style: TextStyle(
-                  color: color,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                )),
-          ],
-        ),
-        const SizedBox(height: 8),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(8),
-          child: LinearProgressIndicator(
-            value: progress.clamp(0.0, 1.0),
-            minHeight: 7,
-            backgroundColor: color.withOpacity(0.15),
-            valueColor: AlwaysStoppedAnimation<Color>(color),
-          ),
-        ),
-      ],
-    );
-  }
+  // ── Drawer ────────────────────────────────────────────────────────
 
   Widget _buildDrawer() {
     return Drawer(
@@ -1160,8 +1181,7 @@ class _ModeSelectionPageState extends State<ModeSelectionPage> {
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
               ),
-              borderRadius:
-              BorderRadius.only(topRight: Radius.circular(28)),
+              borderRadius: BorderRadius.only(topRight: Radius.circular(28)),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1177,13 +1197,12 @@ class _ModeSelectionPageState extends State<ModeSelectionPage> {
                   child: _loadingUser
                       ? const CircularProgressIndicator(
                       color: Colors.white, strokeWidth: 2)
-                      : Center(
-                      child: Text(_initials,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 20,
-                            fontWeight: FontWeight.w700,
-                          ))),
+                      : Center(child: Text(_initials,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700,
+                      ))),
                 ),
                 const SizedBox(height: 14),
                 Text(_loadingUser ? '...' : _username,
@@ -1198,32 +1217,6 @@ class _ModeSelectionPageState extends State<ModeSelectionPage> {
                       color: Colors.white.withOpacity(0.75),
                       fontSize: 13,
                     )),
-                const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.2),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(_activeModeIcon, color: Colors.white, size: 13),
-                      const SizedBox(width: 5),
-                      Text(
-                        _activeMode.isEmpty
-                            ? 'No mode selected'
-                            : _activeMode,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
               ],
             ),
           ),
@@ -1232,19 +1225,34 @@ class _ModeSelectionPageState extends State<ModeSelectionPage> {
 
           Expanded(
             child: ListView(
-              padding: const EdgeInsets.symmetric(
-                  horizontal: 12, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
               children: [
-                _drawerTile(Icons.home_rounded,
-                    'Home', _Section.home),
-                _drawerTile(Icons.fitness_center_rounded,
-                    'Workout', _Section.workout),
-                _drawerTile(Icons.restaurant_menu_rounded,
-                    'Meal Planning', _Section.meals),
-                _drawerTile(Icons.bar_chart_rounded,
-                    'My Progress', _Section.progress),
-                _drawerTile(Icons.person_rounded,
-                    'Profile', _Section.profile),
+                _drawerTile(Icons.home_rounded, 'Home', _Tab.home),
+                _drawerTile(Icons.fitness_center_rounded, 'Workout', _Tab.workout),
+                _drawerTile(Icons.restaurant_menu_rounded, 'Meal Planning', _Tab.meals),
+                _drawerTile(Icons.bar_chart_rounded, 'My Progress', _Tab.progress),
+                _drawerTile(Icons.smart_toy_rounded, 'AI Chat', _Tab.chat),
+                const Divider(height: 24),
+                ListTile(
+                  dense: true,
+                  leading: Container(
+                    width: 36, height: 36,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF5F3FF),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Icon(Icons.person_outline_rounded,
+                        size: 18, color: mutedLavender),
+                  ),
+                  title: const Text('Profile',
+                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
+                  onTap: () {
+                    Navigator.pop(context);
+                    Navigator.push(context,
+                        MaterialPageRoute(
+                            builder: (_) => PersonalDetailsPage()));
+                  },
+                ),
               ],
             ),
           ),
@@ -1258,8 +1266,7 @@ class _ModeSelectionPageState extends State<ModeSelectionPage> {
                 decoration: BoxDecoration(
                   color: const Color(0xFFFFF0F0),
                   borderRadius: BorderRadius.circular(14),
-                  border:
-                  Border.all(color: const Color(0xFFFFCDD2)),
+                  border: Border.all(color: const Color(0xFFFFCDD2)),
                 ),
                 child: const Row(
                   mainAxisAlignment: MainAxisAlignment.center,
@@ -1267,14 +1274,12 @@ class _ModeSelectionPageState extends State<ModeSelectionPage> {
                     Icon(Icons.logout_rounded,
                         color: Color(0xFFE53935), size: 18),
                     SizedBox(width: 8),
-                    Text(
-                      'Sign out',
-                      style: TextStyle(
-                        color: Color(0xFFE53935),
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
+                    Text('Sign out',
+                        style: TextStyle(
+                          color: Color(0xFFE53935),
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        )),
                   ],
                 ),
               ),
@@ -1285,20 +1290,17 @@ class _ModeSelectionPageState extends State<ModeSelectionPage> {
     );
   }
 
-  Widget _drawerTile(IconData icon, String label, _Section section) {
-    final isActive = _currentSection == section;
+  Widget _drawerTile(IconData icon, String label, _Tab tab) {
+    final isActive = _currentTab == tab;
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 2),
       decoration: BoxDecoration(
-        color: isActive
-            ? primaryPurple.withOpacity(0.08)
-            : Colors.transparent,
+        color: isActive ? primaryPurple.withOpacity(0.08) : Colors.transparent,
         borderRadius: BorderRadius.circular(12),
       ),
       child: ListTile(
         dense: true,
-        shape:
-        RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         leading: Container(
           width: 36, height: 36,
           decoration: BoxDecoration(
@@ -1314,8 +1316,7 @@ class _ModeSelectionPageState extends State<ModeSelectionPage> {
         title: Text(label,
             style: TextStyle(
               fontSize: 14,
-              fontWeight:
-              isActive ? FontWeight.w700 : FontWeight.w500,
+              fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
               color: isActive ? primaryPurple : textDark,
             )),
         trailing: isActive
@@ -1325,7 +1326,13 @@ class _ModeSelectionPageState extends State<ModeSelectionPage> {
               color: primaryPurple, shape: BoxShape.circle),
         )
             : null,
-        onTap: () => _navigateTo(section),
+        onTap: () {
+          Navigator.pop(context);
+          setState(() {
+            _currentTab  = tab;
+            _workoutMode = null;
+          });
+        },
       ),
     );
   }
@@ -1348,99 +1355,163 @@ class _ModeSelectionPageState extends State<ModeSelectionPage> {
   );
 }
 
-// ─── Reusable section card ────────────────────────────────────────────────────
+// ─── Bottom Nav Item ──────────────────────────────────────────────────────────
 
-class _SectionCard extends StatelessWidget {
-  final String   title;
+class _NavItem extends StatelessWidget {
   final IconData icon;
-  final Widget   child;
-
-  const _SectionCard({
-    required this.title,
-    required this.icon,
-    required this.child,
-  });
+  final String   label;
+  final bool     isActive;
+  final VoidCallback onTap;
 
   static const Color primaryPurple = Color(0xFF7C3AED);
-  static const Color textDark      = Color(0xFF1E1B2E);
-  static const Color surfaceBorder = Color(0xFFDDD6FE);
+  static const Color mutedLavender = Color(0xFF6D5FA6);
+
+  const _NavItem({
+    required this.icon,
+    required this.label,
+    required this.isActive,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: surfaceBorder, width: 1.2),
-        boxShadow: [
-          BoxShadow(
-            color: primaryPurple.withOpacity(0.06),
-            blurRadius: 16,
-            offset: const Offset(0, 4),
+    return Expanded(
+      child: GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          decoration: BoxDecoration(
+            color: isActive
+                ? primaryPurple.withOpacity(0.08)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(14),
           ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Container(
-                padding: const EdgeInsets.all(7),
-                decoration: BoxDecoration(
-                  color: primaryPurple.withOpacity(0.08),
-                  borderRadius: BorderRadius.circular(9),
-                ),
-                child: Icon(icon, color: primaryPurple, size: 16),
-              ),
-              const SizedBox(width: 10),
-              Text(title,
-                  style: const TextStyle(
-                    color: textDark,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
+              Icon(icon,
+                  size: 22,
+                  color: isActive ? primaryPurple : mutedLavender),
+              const SizedBox(height: 4),
+              Text(label,
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: isActive
+                        ? FontWeight.w700
+                        : FontWeight.w500,
+                    color: isActive ? primaryPurple : mutedLavender,
                   )),
             ],
           ),
-          const SizedBox(height: 14),
-          child,
-        ],
+        ),
       ),
     );
   }
 }
 
-// ─── Mode Card ────────────────────────────────────────────────────────────────
+// ─── Quick access card ────────────────────────────────────────────────────────
 
-class _ModeCard extends StatefulWidget {
-  final String        title;
-  final String        subtitle;
-  final IconData      icon;
-  final List<Color>   iconGradient;
-  final Color         glowColor;
-  final Color         borderColor;
-  final Color         arrowColor;
-  final VoidCallback  onTap;
+class _QuickCard extends StatelessWidget {
+  final IconData       icon;
+  final String         label;
+  final String         sublabel;
+  final List<Color>    gradient;
+  final VoidCallback   onTap;
 
-  const _ModeCard({
-    required this.title,
-    required this.subtitle,
+  const _QuickCard({
     required this.icon,
-    required this.iconGradient,
-    required this.glowColor,
-    required this.borderColor,
-    required this.arrowColor,
+    required this.label,
+    required this.sublabel,
+    required this.gradient,
     required this.onTap,
   });
 
   @override
-  State<_ModeCard> createState() => _ModeCardState();
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: gradient,
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+          borderRadius: BorderRadius.circular(20),
+          boxShadow: [
+            BoxShadow(
+              color: gradient.first.withOpacity(0.3),
+              blurRadius: 14,
+              offset: const Offset(0, 6),
+            ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Icon(icon, color: Colors.white, size: 26),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                    )),
+                Text(sublabel,
+                    style: TextStyle(
+                      color: Colors.white.withOpacity(0.75),
+                      fontSize: 11,
+                    )),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
-class _ModeCardState extends State<_ModeCard> {
+// ─── Workout Mode Card ────────────────────────────────────────────────────────
+
+class _WorkoutModeCard extends StatefulWidget {
+  final IconData     icon;
+  final String       title;
+  final String       subtitle;
+  final List<Color>  gradient;
+  final Color        glowColor;
+  final List<String> features;
+  final String       badge;
+  final Color        badgeColor;
+  final VoidCallback onTap;
+
+  const _WorkoutModeCard({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.gradient,
+    required this.glowColor,
+    required this.features,
+    required this.badge,
+    required this.badgeColor,
+    required this.onTap,
+  });
+
+  @override
+  State<_WorkoutModeCard> createState() => _WorkoutModeCardState();
+}
+
+class _WorkoutModeCardState extends State<_WorkoutModeCard> {
   bool _pressed = false;
+
+  static const Color textDark      = Color(0xFF1E1B2E);
+  static const Color mutedLavender = Color(0xFF6D5FA6);
+  static const Color surfaceBorder = Color(0xFFDDD6FE);
 
   @override
   Widget build(BuildContext context) {
@@ -1451,76 +1522,153 @@ class _ModeCardState extends State<_ModeCard> {
       child: AnimatedScale(
         scale: _pressed ? 0.97 : 1.0,
         duration: const Duration(milliseconds: 120),
-        curve: Curves.easeOut,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
-          padding: const EdgeInsets.all(18),
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(20),
           decoration: BoxDecoration(
             color: Colors.white,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: widget.borderColor, width: 1.5),
+            borderRadius: BorderRadius.circular(22),
+            border: Border.all(color: surfaceBorder, width: 1.5),
             boxShadow: [
               BoxShadow(
-                color: widget.glowColor
-                    .withOpacity(_pressed ? 0.06 : 0.13),
-                blurRadius: _pressed ? 10 : 20,
-                spreadRadius: 1,
+                color: widget.glowColor.withOpacity(0.12),
+                blurRadius: 20,
                 offset: const Offset(0, 6),
-              ),
-              BoxShadow(
-                color: Colors.white.withOpacity(0.8),
-                blurRadius: 6,
-                offset: const Offset(0, -2),
               ),
             ],
           ),
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: LinearGradient(
-                    colors: widget.iconGradient,
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: widget.iconGradient.first.withOpacity(0.30),
-                      blurRadius: 12,
-                      offset: const Offset(0, 4),
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: widget.gradient,
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                      ),
+                      borderRadius: BorderRadius.circular(16),
+                      boxShadow: [
+                        BoxShadow(
+                          color: widget.glowColor.withOpacity(0.3),
+                          blurRadius: 10,
+                          offset: const Offset(0, 4),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
-                child: Icon(widget.icon, color: Colors.white, size: 24),
+                    child: Icon(widget.icon, color: Colors.white, size: 24),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Text(widget.title,
+                                style: const TextStyle(
+                                  color: textDark,
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w800,
+                                )),
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: widget.badgeColor.withOpacity(0.10),
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(
+                                    color: widget.badgeColor.withOpacity(0.3)),
+                              ),
+                              child: Text(widget.badge,
+                                  style: TextStyle(
+                                    color: widget.badgeColor,
+                                    fontSize: 9,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: 0.5,
+                                  )),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(widget.subtitle,
+                            style: const TextStyle(
+                              color: mutedLavender,
+                              fontSize: 12,
+                              height: 1.4,
+                            )),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(width: 18),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(widget.title,
-                        style: const TextStyle(
-                          color: Color(0xFF1E1B2E),
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800,
-                        )),
-                    const SizedBox(height: 4),
-                    Text(widget.subtitle,
-                        style: const TextStyle(
-                            color: Color(0xFF6D5FA6), fontSize: 12)),
-                  ],
-                ),
+
+              const SizedBox(height: 16),
+              Divider(color: surfaceBorder, height: 1),
+              const SizedBox(height: 14),
+
+              // Features grid
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: widget.features.map((f) => Container(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: widget.glowColor.withOpacity(0.06),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                        color: widget.glowColor.withOpacity(0.15)),
+                  ),
+                  child: Text(f,
+                      style: TextStyle(
+                        color: widget.glowColor,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      )),
+                )).toList(),
               ),
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: widget.arrowColor.withOpacity(0.10),
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(Icons.arrow_forward_ios_rounded,
-                    color: widget.arrowColor, size: 13),
+
+              const SizedBox(height: 16),
+
+              // CTA row
+              Row(
+                children: [
+                  Expanded(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(colors: widget.gradient),
+                        borderRadius: BorderRadius.circular(14),
+                        boxShadow: [
+                          BoxShadow(
+                            color: widget.glowColor.withOpacity(0.3),
+                            blurRadius: 10,
+                            offset: const Offset(0, 4),
+                          ),
+                        ],
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Icon(Icons.lock_open_rounded,
+                              color: Colors.white, size: 16),
+                          const SizedBox(width: 8),
+                          Text('Unlock ${widget.title}',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                              )),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),

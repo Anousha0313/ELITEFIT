@@ -4,8 +4,6 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'ModeSelectionPage.dart';
 
 class PersonalDetailsPage extends StatefulWidget {
-  /// [isOnboarding] = true  → first-time signup → pushReplacement to ModeSelectionPage
-  /// [isOnboarding] = false → editing from Profile → pop() back to caller
   final bool isOnboarding;
   const PersonalDetailsPage({super.key, this.isOnboarding = false});
 
@@ -20,15 +18,15 @@ class _PersonalDetailsPageState extends State<PersonalDetailsPage>
   final heightController = TextEditingController();
   final weightController = TextEditingController();
 
-  String  gender     = 'Male';
-  String  goal       = 'Lose Weight';
-  bool    _isLoading = false;
+  String  gender      = 'Male';
+  String  goal        = 'Lose Weight';
+  bool    _isLoading  = false;
+  bool    _isLoadingData = true; // ← loading existing data
   String? _activeField;
 
   AnimationController? _fadeCtrl;
   Animation<double>    _fadeAnim = const AlwaysStoppedAnimation(1.0);
 
-  // ─── Light lavender palette — matches SignupPage & ModeSelectionPage ──────
   static const Color bgPage        = Color(0xFFF7F5FF);
   static const Color bgMid         = Color(0xFFEFEBFF);
   static const Color bgAccent      = Color(0xFFE8E2FF);
@@ -51,6 +49,7 @@ class _PersonalDetailsPageState extends State<PersonalDetailsPage>
         vsync: this, duration: const Duration(milliseconds: 600));
     _fadeAnim = CurvedAnimation(parent: _fadeCtrl!, curve: Curves.easeOut);
     _fadeCtrl!.forward();
+    _loadExistingData(); // ← load existing data on open
   }
 
   @override
@@ -62,7 +61,55 @@ class _PersonalDetailsPageState extends State<PersonalDetailsPage>
     super.dispose();
   }
 
-  // ─── Save ─────────────────────────────────────────────────────────────────
+  // ── Load existing data ────────────────────────────────────────────
+
+  Future<void> _loadExistingData() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) {
+      setState(() => _isLoadingData = false);
+      return;
+    }
+
+    try {
+      final doc  = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(user.uid)
+          .get();
+      final data = doc.data() ?? {};
+
+      if (mounted) {
+        setState(() {
+          // Pre-fill fields with existing values
+          final age    = data['age'];
+          final height = data['height'];
+          final weight = data['weight'];
+
+          if (age    != null) ageController.text    = '$age';
+          if (height != null) heightController.text = '$height';
+          if (weight != null) weightController.text = '$weight';
+
+          // Pre-select dropdowns
+          final savedGender = data['gender'] as String?;
+          final savedGoal   = data['goal']   as String?;
+
+          if (savedGender != null &&
+              ['Male', 'Female'].contains(savedGender)) {
+            gender = savedGender;
+          }
+          if (savedGoal != null &&
+              ['Lose Weight', 'Gain Muscle', 'Maintain'].contains(savedGoal)) {
+            goal = savedGoal;
+          }
+
+          _isLoadingData = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => _isLoadingData = false);
+    }
+  }
+
+  // ── Save ──────────────────────────────────────────────────────────
 
   Future<void> saveDetails() async {
     final user = FirebaseAuth.instance.currentUser;
@@ -100,6 +147,7 @@ class _PersonalDetailsPageState extends State<PersonalDetailsPage>
             MaterialPageRoute(builder: (_) => const ModeSelectionPage()),
           );
         } else {
+          _snack('Profile updated successfully! ✅');
           Navigator.pop(context);
         }
       }
@@ -113,7 +161,7 @@ class _PersonalDetailsPageState extends State<PersonalDetailsPage>
   void _snack(String msg) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Row(children: [
-        const Icon(Icons.info_outline_rounded, color: Colors.white, size: 16),
+        const Icon(Icons.check_circle_rounded, color: Colors.white, size: 16),
         const SizedBox(width: 10),
         Expanded(child: Text(msg,
             style: const TextStyle(fontSize: 13, color: Colors.white))),
@@ -125,7 +173,7 @@ class _PersonalDetailsPageState extends State<PersonalDetailsPage>
     ));
   }
 
-  // ─── Build ────────────────────────────────────────────────────────────────
+  // ── Build ─────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
@@ -135,7 +183,6 @@ class _PersonalDetailsPageState extends State<PersonalDetailsPage>
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
-        // Show back button only when editing (not onboarding)
         leading: widget.isOnboarding || _isLoading
             ? const SizedBox.shrink()
             : IconButton(
@@ -169,7 +216,6 @@ class _PersonalDetailsPageState extends State<PersonalDetailsPage>
         ),
         child: Stack(
           children: [
-            // Top halo
             Positioned(
               top: -140,
               left: MediaQuery.of(context).size.width * 0.5 - 200,
@@ -184,7 +230,6 @@ class _PersonalDetailsPageState extends State<PersonalDetailsPage>
                 ),
               ),
             ),
-            // Bottom orb
             Positioned(
               bottom: -80, right: -60,
               child: Container(
@@ -199,9 +244,22 @@ class _PersonalDetailsPageState extends State<PersonalDetailsPage>
               ),
             ),
 
-            // Content
             SafeArea(
-              child: FadeTransition(
+              child: _isLoadingData
+              // ── Loading skeleton ─────────────────────────────
+                  ? const Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    CircularProgressIndicator(color: primaryPurple),
+                    SizedBox(height: 16),
+                    Text('Loading your profile...',
+                        style: TextStyle(color: textMuted, fontSize: 13)),
+                  ],
+                ),
+              )
+              // ── Form ─────────────────────────────────────────
+                  : FadeTransition(
                 opacity: _fadeAnim,
                 child: SingleChildScrollView(
                   physics: const BouncingScrollPhysics(),
@@ -211,7 +269,7 @@ class _PersonalDetailsPageState extends State<PersonalDetailsPage>
                     children: [
                       const SizedBox(height: 12),
 
-                      // ── Header ──────────────────────────────────────
+                      // Header
                       Center(
                         child: Column(
                           children: [
@@ -236,26 +294,24 @@ class _PersonalDetailsPageState extends State<PersonalDetailsPage>
                                   color: Colors.white, size: 32),
                             ),
                             const SizedBox(height: 16),
-
                             ShaderMask(
                               shaderCallback: (bounds) => const LinearGradient(
                                 colors: [primaryPurple, brightPurple, primaryPurple],
                               ).createShader(bounds),
-                              child: const Text(
-                                'E L I T E F I T',
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w900,
-                                  letterSpacing: 5.5,
-                                ),
-                              ),
+                              child: const Text('E L I T E F I T',
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w900,
+                                    letterSpacing: 5.5,
+                                  )),
                             ),
                             const SizedBox(height: 10),
-
-                            const Text(
-                              'Personal Details',
-                              style: TextStyle(
+                            Text(
+                              widget.isOnboarding
+                                  ? 'Personal Details'
+                                  : 'Edit Profile',
+                              style: const TextStyle(
                                 fontSize: 28,
                                 fontWeight: FontWeight.w900,
                                 color: textDark,
@@ -264,9 +320,11 @@ class _PersonalDetailsPageState extends State<PersonalDetailsPage>
                               ),
                             ),
                             const SizedBox(height: 6),
-                            const Text(
-                              'Tell us about yourself to personalise your plan',
-                              style: TextStyle(
+                            Text(
+                              widget.isOnboarding
+                                  ? 'Tell us about yourself to personalise your plan'
+                                  : 'Update your details below',
+                              style: const TextStyle(
                                 fontSize: 13.5,
                                 color: textMuted,
                                 fontWeight: FontWeight.w400,
@@ -279,7 +337,7 @@ class _PersonalDetailsPageState extends State<PersonalDetailsPage>
 
                       const SizedBox(height: 32),
 
-                      // ── Body Metrics card ────────────────────────────
+                      // Body Metrics
                       _card(
                         sectionLabel: 'Body Metrics',
                         child: Column(
@@ -313,7 +371,7 @@ class _PersonalDetailsPageState extends State<PersonalDetailsPage>
 
                       const SizedBox(height: 14),
 
-                      // ── Preferences card ─────────────────────────────
+                      // Preferences
                       _card(
                         sectionLabel: 'Preferences',
                         child: Column(
@@ -326,8 +384,6 @@ class _PersonalDetailsPageState extends State<PersonalDetailsPage>
                               onChanged: (v) => setState(() => gender = v!),
                             ),
                             const SizedBox(height: 10),
-
-                            // Divider
                             Container(
                               height: 1,
                               decoration: BoxDecoration(
@@ -339,7 +395,6 @@ class _PersonalDetailsPageState extends State<PersonalDetailsPage>
                               ),
                             ),
                             const SizedBox(height: 10),
-
                             _dropdownField(
                               label: 'Fitness Goal',
                               icon: Icons.track_changes_rounded,
@@ -353,7 +408,7 @@ class _PersonalDetailsPageState extends State<PersonalDetailsPage>
 
                       const SizedBox(height: 28),
 
-                      // ── Save button ──────────────────────────────────
+                      // Save button
                       GestureDetector(
                         onTap: _isLoading ? null : saveDetails,
                         child: AnimatedContainer(
@@ -362,7 +417,7 @@ class _PersonalDetailsPageState extends State<PersonalDetailsPage>
                           padding: const EdgeInsets.symmetric(vertical: 18),
                           decoration: BoxDecoration(
                             gradient: _isLoading
-                                ? LinearGradient(
+                                ? const LinearGradient(
                                 colors: [borderColor, borderColor])
                                 : const LinearGradient(
                               colors: [primaryPurple, deepViolet],
@@ -393,8 +448,7 @@ class _PersonalDetailsPageState extends State<PersonalDetailsPage>
                                 width: 18, height: 18,
                                 child: CircularProgressIndicator(
                                   strokeWidth: 2,
-                                  valueColor: AlwaysStoppedAnimation(
-                                      primaryPurple),
+                                  valueColor: AlwaysStoppedAnimation(primaryPurple),
                                 ),
                               ),
                               const SizedBox(width: 12),
@@ -406,15 +460,17 @@ class _PersonalDetailsPageState extends State<PersonalDetailsPage>
                                   )),
                             ],
                           )
-                              : const Row(
+                              : Row(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              Icon(Icons.check_circle_outline_rounded,
+                              const Icon(Icons.check_circle_outline_rounded,
                                   color: Colors.white, size: 18),
-                              SizedBox(width: 10),
+                              const SizedBox(width: 10),
                               Text(
-                                'SAVE & CONTINUE',
-                                style: TextStyle(
+                                widget.isOnboarding
+                                    ? 'SAVE & CONTINUE'
+                                    : 'UPDATE PROFILE',
+                                style: const TextStyle(
                                   color: Colors.white,
                                   fontSize: 15,
                                   fontWeight: FontWeight.w900,
@@ -428,12 +484,10 @@ class _PersonalDetailsPageState extends State<PersonalDetailsPage>
 
                       const SizedBox(height: 12),
 
-                      // Hint text
                       Center(
                         child: Text(
                           'You can update these anytime from your Profile',
-                          style: const TextStyle(
-                              color: textDim, fontSize: 11),
+                          style: const TextStyle(color: textDim, fontSize: 11),
                           textAlign: TextAlign.center,
                         ),
                       ),
@@ -447,8 +501,6 @@ class _PersonalDetailsPageState extends State<PersonalDetailsPage>
       ),
     );
   }
-
-  // ─── Reusable card wrapper ────────────────────────────────────────────────
 
   Widget _card({required String sectionLabel, required Widget child}) {
     return Container(
@@ -468,23 +520,19 @@ class _PersonalDetailsPageState extends State<PersonalDetailsPage>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            sectionLabel.toUpperCase(),
-            style: const TextStyle(
-              color: textDim,
-              fontSize: 10.5,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 1.4,
-            ),
-          ),
+          Text(sectionLabel.toUpperCase(),
+              style: const TextStyle(
+                color: textDim,
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 1.4,
+              )),
           const SizedBox(height: 14),
           child,
         ],
       ),
     );
   }
-
-  // ─── Numeric text field ───────────────────────────────────────────────────
 
   Widget _numericField({
     required String label,
@@ -495,8 +543,7 @@ class _PersonalDetailsPageState extends State<PersonalDetailsPage>
   }) {
     final focused = _activeField == fieldKey;
     return Focus(
-      onFocusChange: (f) =>
-          setState(() => _activeField = f ? fieldKey : null),
+      onFocusChange: (f) => setState(() => _activeField = f ? fieldKey : null),
       child: TextField(
         controller: controller,
         enabled: !_isLoading,
@@ -519,9 +566,7 @@ class _PersonalDetailsPageState extends State<PersonalDetailsPage>
             margin: const EdgeInsets.all(10),
             width: 32, height: 32,
             decoration: BoxDecoration(
-              color: focused
-                  ? primaryPurple.withOpacity(0.10)
-                  : bgMid,
+              color: focused ? primaryPurple.withOpacity(0.10) : bgMid,
               borderRadius: BorderRadius.circular(9),
             ),
             child: Icon(icon,
@@ -529,8 +574,7 @@ class _PersonalDetailsPageState extends State<PersonalDetailsPage>
           ),
           filled: true,
           fillColor: _isLoading ? bgMid : surfaceCard,
-          contentPadding: const EdgeInsets.symmetric(
-              horizontal: 16, vertical: 15),
+          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
           border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(14),
               borderSide: BorderSide.none),
@@ -544,15 +588,12 @@ class _PersonalDetailsPageState extends State<PersonalDetailsPage>
           ),
           disabledBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(14),
-            borderSide: BorderSide(
-                color: borderColor.withOpacity(0.5), width: 1),
+            borderSide: BorderSide(color: borderColor.withOpacity(0.5), width: 1),
           ),
         ),
       ),
     );
   }
-
-  // ─── Dropdown field ───────────────────────────────────────────────────────
 
   Widget _dropdownField({
     required String label,
@@ -593,8 +634,7 @@ class _PersonalDetailsPageState extends State<PersonalDetailsPage>
                     isExpanded: true,
                     dropdownColor: surfaceCard,
                     style: const TextStyle(
-                        color: textDark, fontSize: 14,
-                        fontWeight: FontWeight.w600),
+                        color: textDark, fontSize: 14, fontWeight: FontWeight.w600),
                     icon: const Icon(Icons.keyboard_arrow_down_rounded,
                         color: textMuted, size: 18),
                     items: items

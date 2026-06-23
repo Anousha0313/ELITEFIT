@@ -3,6 +3,9 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:camera/camera.dart';
 import 'package:http/http.dart' as http;
+import 'package:flutter_tts/flutter_tts.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 
 class PostureCameraPage extends StatefulWidget {
   const PostureCameraPage({super.key});
@@ -14,7 +17,7 @@ class PostureCameraPage extends StatefulWidget {
 class _PostureCameraPageState extends State<PostureCameraPage> {
 
   // ── Server config ─────────────────────────────────────────────────
-  static const String _serverIp   = '192.168.18.4'; // ← Your PC IP
+  static const String _serverIp   = '10.152.109.149'; // ← Your PC IP
   static const int    _serverPort = 5000;
   String get _baseUrl => 'http://$_serverIp:$_serverPort';
 
@@ -25,6 +28,11 @@ class _PostureCameraPageState extends State<PostureCameraPage> {
   CameraController? _camera;
   bool _cameraReady = false;
   Timer? _frameTimer;
+
+  // ── TTS ───────────────────────────────────────────────────────────
+  final FlutterTts _tts = FlutterTts();
+  List<String> _lastSpokenFeedback = [];
+  Timer? _ttsDebounce;
 
   // ── State ─────────────────────────────────────────────────────────
   bool   _isAnalyzing    = false;
@@ -73,6 +81,7 @@ class _PostureCameraPageState extends State<PostureCameraPage> {
   @override
   void initState() {
     super.initState();
+    _initTts();
     _checkServer();
     _initCamera();
   }
@@ -82,7 +91,64 @@ class _PostureCameraPageState extends State<PostureCameraPage> {
     _stopAnalysis();
     _camera?.dispose();
     _endSession();
+    _ttsDebounce?.cancel();
+    _tts.stop();
     super.dispose();
+  }
+
+  // ── TTS ───────────────────────────────────────────────────────────
+
+  Future<void> _initTts() async {
+    await _tts.setLanguage('en-US');
+    await _tts.setSpeechRate(0.45);   // slightly slow for clarity
+    await _tts.setVolume(1.0);
+    await _tts.setPitch(1.0);
+
+    // Stop speaking when a new utterance comes in
+    await _tts.awaitSpeakCompletion(false);
+  }
+
+  /// Cleans emoji/symbols from text before speaking
+  String _cleanForSpeech(String text) {
+    return text
+        .replaceAll('✅', '')
+        .replaceAll('⚠️', '')
+        .replaceAll('⚠', '')
+        .replaceAll('❌', '')
+        .replaceAll('🏋️', '')
+        .replaceAll('💪', '')
+        .replaceAll('🙆', '')
+        .replaceAll('🦵', '')
+        .replaceAll('⭐', '')
+        .trim();
+  }
+
+  /// Speaks feedback only when it changes, with debounce to avoid
+  /// rapid-fire speech every 150ms frame
+  void _speakFeedback(List<String> newFeedback) {
+    if (newFeedback.isEmpty) return;
+    if (newFeedback.toString() == _lastSpokenFeedback.toString()) return;
+
+    _lastSpokenFeedback = List.from(newFeedback);
+
+    // Debounce: wait 800ms before speaking to avoid interruptions
+    _ttsDebounce?.cancel();
+    _ttsDebounce = Timer(const Duration(milliseconds: 800), () async {
+      // Speak only the first (most important) feedback line
+      final textToSpeak = _cleanForSpeech(newFeedback.first);
+      if (textToSpeak.isNotEmpty) {
+        await _tts.stop();
+        await _tts.speak(textToSpeak);
+      }
+    });
+  }
+
+  /// Speaks rep count milestones
+  void _speakRepMilestone(int reps) {
+    if (reps > 0 && reps % 5 == 0) {
+      _tts.stop();
+      _tts.speak('$reps reps done. Keep going!');
+    }
   }
 
   // ── Server ────────────────────────────────────────────────────────
@@ -146,6 +212,9 @@ class _PostureCameraPageState extends State<PostureCameraPage> {
       return;
     }
 
+    // Announce exercise start
+    await _tts.speak('Starting $_selectedExerciseName analysis. Get ready!');
+
     setState(() {
       _isAnalyzing  = true;
       _totalReps    = 0;
@@ -158,6 +227,8 @@ class _PostureCameraPageState extends State<PostureCameraPage> {
       _annotatedFrame = '';
     });
 
+    _lastSpokenFeedback = [];
+
     // Send frames every 150ms
     _frameTimer = Timer.periodic(
         const Duration(milliseconds: 150), (_) => _captureAndSend());
@@ -166,7 +237,65 @@ class _PostureCameraPageState extends State<PostureCameraPage> {
   void _stopAnalysis() {
     _frameTimer?.cancel();
     _frameTimer = null;
-    if (mounted) setState(() => _isAnalyzing = false);
+    _ttsDebounce?.cancel();
+    if (mounted) {
+      setState(() => _isAnalyzing = false);
+      if (_totalReps > 0) {
+        _tts.speak(
+          'Workout stopped. You completed $_totalReps reps. '
+              '$_correctReps correct, $_incorrectReps incorrect. Great job!',
+        );
+        // Save session to Firestore
+        _saveSessionToFirestore();
+      }
+    }
+  }
+
+  // ── Save session to Firestore ─────────────────────────────────────
+
+  Future<void> _saveSessionToFirestore() async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null || _totalReps == 0) return;
+
+    final now = DateTime.now();
+    final monthKey =
+        '${now.year}-${now.month.toString().padLeft(2, '0')}';
+    final dayKey =
+        '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+
+    final db = FirebaseFirestore.instance;
+
+    try {
+      // Save AI session
+      await db.collection('users').doc(uid)
+          .collection('ai_sessions')
+          .add({
+        'exercise':      _selectedExercise,
+        'exerciseName':  _selectedExerciseName,
+        'totalReps':     _totalReps,
+        'correctReps':   _correctReps,
+        'partialReps':   _partialReps,
+        'incorrectReps': _incorrectReps,
+        'avgSpeed':      _avgSpeed,
+        'completedAt':   FieldValue.serverTimestamp(),
+        'monthKey':      monthKey,
+        'dayKey':        dayKey,
+        'source':        'ai_workout',
+      });
+
+      // Mark workout as completed in daily progress
+      await db.collection('users').doc(uid)
+          .collection('progress').doc(dayKey)
+          .set({
+        'workoutCompleted': true,
+        'lastWorkout': _selectedExerciseName,
+        'lastWorkoutAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+
+      debugPrint('✅ Session saved to Firestore');
+    } catch (e) {
+      debugPrint('❌ Failed to save session: $e');
+    }
   }
 
   Future<void> _captureAndSend() async {
@@ -191,15 +320,27 @@ class _PostureCameraPageState extends State<PostureCameraPage> {
 
       if (res.statusCode == 200 && mounted) {
         final data = jsonDecode(res.body);
+
+        final newFeedback = List<String>.from(
+            data['current_feedback'] ?? []);
+        final newTotal = data['total_reps'] ?? 0;
+
+        // ── Speak feedback if it changed ──────────────────────────
+        _speakFeedback(newFeedback);
+
+        // ── Speak rep milestones ──────────────────────────────────
+        if (newTotal != _totalReps) {
+          _speakRepMilestone(newTotal);
+        }
+
         setState(() {
-          _totalReps      = data['total_reps']      ?? 0;
+          _totalReps      = newTotal;
           _correctReps    = data['correct_reps']    ?? 0;
           _partialReps    = data['partial_reps']    ?? 0;
           _incorrectReps  = data['incorrect_reps']  ?? 0;
           _avgSpeed       = (data['avg_rep_speed']  ?? 0.0).toDouble();
           _formStatus     = data['form_status']     ?? '';
-          _feedback       = List<String>.from(
-              data['current_feedback'] ?? []);
+          _feedback       = newFeedback;
           if ((data['annotated_frame'] ?? '').isNotEmpty) {
             _annotatedFrame = data['annotated_frame'];
           }
@@ -220,6 +361,9 @@ class _PostureCameraPageState extends State<PostureCameraPage> {
       ).timeout(const Duration(seconds: 3));
     } catch (_) {}
 
+    _tts.stop();
+    _lastSpokenFeedback = [];
+
     setState(() {
       _totalReps     = 0;
       _correctReps   = 0;
@@ -230,6 +374,8 @@ class _PostureCameraPageState extends State<PostureCameraPage> {
       _feedback      = [];
       _annotatedFrame= '';
     });
+
+    await _tts.speak('Session reset. Ready to start.');
   }
 
   Future<void> _endSession() async {
@@ -733,13 +879,21 @@ class _PostureCameraPageState extends State<PostureCameraPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('Latest Feedback',
-              style: TextStyle(
-                color: _mutedLavender,
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 0.8,
-              )),
+          Row(
+            children: [
+              const Text('Latest Feedback',
+                  style: TextStyle(
+                    color: _mutedLavender,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.8,
+                  )),
+              const Spacer(),
+              // 🔊 Speaker icon to indicate TTS is active
+              Icon(Icons.volume_up_rounded,
+                  size: 14, color: _primaryPurple.withOpacity(0.6)),
+            ],
+          ),
           const SizedBox(height: 10),
           ..._feedback.map((line) {
             final isGood = line.startsWith('✅');
